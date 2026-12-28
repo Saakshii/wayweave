@@ -179,7 +179,7 @@ button { cursor: pointer; }
 .pulse.busy { background: #f5ddd5; color: #9a4f3d; }
 .activity-list { display: grid; gap: 10px; }
 .activity-card { position: relative; height: 112px; display: grid; grid-template-columns: 24px 78px 1fr 38px; align-items: center; gap: 10px; border: 1px solid var(--line); border-radius: 16px; padding: 10px 8px 10px 4px; background: white; animation: dashboard-enter 420ms both; transition: border-color 150ms, box-shadow 150ms, transform 150ms; }
-.activity-card:hover { transform: translateY(-2px); box-shadow: 0 8px 20px rgba(35,48,41,.08); }
+.activity-card:hover { z-index: 20; transform: translateY(-2px); box-shadow: 0 8px 20px rgba(35,48,41,.08); }
 .activity-card.selected { border-color: #e29a87; box-shadow: 0 8px 24px rgba(89,72,55,.08); }
 .activity-card.optional-activity { border-style: dashed; background: #fffefa; }
 .drag-handle { width: 24px; border: 0; background: transparent; color: #afb4ae; font-size: 18px; cursor: grab; }
@@ -187,7 +187,10 @@ button { cursor: pointer; }
 .activity-card > img, .activity-photo { width: 78px; height: 92px; object-fit: cover; border-radius: 11px; }
 .activity-photo { overflow: hidden; border: 0; padding: 0; background: transparent; }
 .activity-photo img { width: 100%; height: 100%; object-fit: cover; transition: transform 220ms ease; }
-.activity-photo:hover img { transform: scale(1.07); }
+.activity-photo:hover img { transform: scale(1.04); }
+.activity-hover-preview { position: absolute; z-index: 3; top: 50%; left: calc(100% + 10px); width: 220px; overflow: hidden; transform: translateY(-50%); border: 1px solid var(--line); border-radius: 14px; background: white; box-shadow: 0 12px 32px rgba(24,40,31,.2); pointer-events: none; }
+.activity-hover-preview img { display: block; width: 100%; height: 150px; object-fit: cover; }
+.activity-hover-preview span { display: block; padding: 8px 10px; color: var(--forest); font-size: 12px; font-weight: 700; }
 .activity-placeholder { width: 78px; height: 92px; display: grid; place-items: center; border-radius: 11px; background: #e8ede4; color: #536a57; }
 .activity-placeholder.food { background: #f4e7da; color: #96613a; }
 .activity-placeholder.culture { background: #e8e4f0; color: #65557e; }
@@ -246,7 +249,13 @@ button { cursor: pointer; }
 .modal-backdrop { position: fixed; z-index: 1200; inset: 0; display: grid; place-items: center; padding: 20px; background: rgba(22,37,30,.42); animation: backdrop-in 180ms ease both; }
 .trip-modal { position: relative; width: min(100%,410px); border-radius: 19px; padding: 28px; background: #fffefa; box-shadow: 0 18px 60px rgba(22,37,30,.22); animation: modal-pop 240ms cubic-bezier(.2,.8,.2,1) both; }
 .place-photo-modal { position: relative; width: min(100%,680px); overflow: hidden; border-radius: 22px; background: #fffefa; box-shadow: 0 18px 60px rgba(22,37,30,.25); animation: modal-pop 260ms cubic-bezier(.2,.8,.2,1) both; }
-.place-photo-modal > img { display: block; width: 100%; max-height: 62vh; object-fit: cover; background: #e8ede4; }
+.photo-viewer { position: relative; height: min(62vh,560px); overflow: hidden; display: grid; place-items: center; background: #e8ede4; cursor: grab; touch-action: none; user-select: none; }
+.photo-viewer:active { cursor: grabbing; }
+.photo-viewer > img { display: block; width: 100%; height: 100%; object-fit: contain; transform-origin: center; }
+.photo-view-controls { position: absolute; right: 12px; bottom: 12px; display: flex; align-items: center; gap: 4px; border: 1px solid rgba(255,255,255,.5); border-radius: 12px; padding: 5px; background: rgba(255,255,255,.94); box-shadow: 0 4px 16px rgba(20,35,27,.18); }
+.photo-view-controls button { width: 34px; height: 34px; display: grid; place-items: center; border: 0; border-radius: 8px; background: transparent; color: var(--forest); cursor: pointer; }
+.photo-view-controls button:hover { background: #e8ede4; }
+.photo-view-controls span { min-width: 38px; color: var(--forest); font-size: 11px; text-align: center; }
 .place-photo-caption { padding: 20px 24px 24px; }
 .place-photo-caption h2 { margin: 0 0 5px; color: var(--forest); font-family: 'DM Serif Display'; font-size: 28px; font-weight: 400; }
 .place-photo-caption > p:not(.eyebrow) { margin: 0; color: #758078; font-size: 12px; }

@@ -123,6 +123,89 @@ def is_hindi_name(value: str) -> bool:
     return bool(letters) and all("\u0900" <= character <= "\u097f" for character in letters)
 
 
+def transliterate_hindi_name(value: str) -> str | None:
+    if not re.search(r"[A-Za-z]", value) or re.search(r"[^A-Za-z0-9\s'’.,&()/-]", value):
+        return None
+    words = {
+        "museum": "संग्रहालय",
+        "temple": "मंदिर",
+        "shrine": "मंदिर",
+        "park": "पार्क",
+        "garden": "बगीचा",
+        "lake": "झील",
+        "castle": "किला",
+        "palace": "महल",
+        "tower": "टॉवर",
+        "market": "बाज़ार",
+        "station": "स्टेशन",
+    }
+    consonants = {
+        "kh": "ख", "gh": "घ", "ch": "च", "jh": "झ", "th": "थ", "dh": "ध",
+        "ph": "फ", "bh": "भ", "sh": "श", "k": "क", "g": "ग", "c": "क",
+        "j": "ज", "t": "त", "d": "द", "n": "न", "p": "प", "b": "ब",
+        "m": "म", "y": "य", "r": "र", "l": "ल", "v": "व", "w": "व",
+        "s": "स", "h": "ह", "f": "फ़", "z": "ज़", "q": "क़", "x": "क्स",
+    }
+    vowels = {
+        "aa": ("आ", "ा"), "ee": ("ई", "ी"), "ii": ("ई", "ी"),
+        "oo": ("ऊ", "ू"), "uu": ("ऊ", "ू"), "ai": ("ऐ", "ै"),
+        "au": ("औ", "ौ"), "a": ("अ", ""), "e": ("ए", "े"),
+        "i": ("इ", "ि"), "o": ("ओ", "ो"), "u": ("उ", "ु"),
+    }
+    tokens = sorted((*consonants, *vowels), key=len, reverse=True)
+    output = []
+    for word in re.findall(r"[A-Za-z]+|[^A-Za-z]+", value):
+        if not word.isalpha():
+            output.append(word)
+            continue
+        if word.casefold() in words:
+            output.append(words[word.casefold()])
+            continue
+        lowered = word.casefold()
+        pieces = []
+        index = 0
+        while index < len(lowered):
+            token = next((candidate for candidate in tokens if lowered.startswith(candidate, index)), None)
+            if token is None:
+                index += 1
+                continue
+            if token in vowels:
+                if pieces and pieces[-1] in consonants.values():
+                    pieces[-1] += vowels[token][1]
+                else:
+                    pieces.append(vowels[token][0])
+            else:
+                pieces.append(consonants[token])
+            index += len(token)
+        output.append("".join(pieces))
+    result = "".join(output).strip()
+    return result if is_hindi_name(result) else None
+
+
+HINDI_PLACE_NAME_ALIASES = {
+    "fushimi inari": "फुशिमी इनारी",
+    "fushimi inari taisha": "फुशिमी इनारी ताइशा",
+    "fushimi inari shrine": "फुशिमी इनारी मंदिर",
+    "伏見稲荷大社": "फुशिमी इनारी ताइशा",
+    "kinkaku-ji": "किंकाकु-जी",
+    "kinkakuji": "किंकाकु-जी",
+    "金閣寺": "किंकाकु-जी",
+    "kyoto tower": "क्योटो टॉवर",
+    "清水寺": "कियोमिज़ु मंदिर",
+    "kiyomizu-dera": "कियोमिज़ु-देवालय",
+    "kiyomizu-dera temple": "कियोमिज़ु मंदिर",
+    "kiyomizudera": "कियोमिज़ु-देवालय",
+    "nijo castle": "निजो किला",
+    "二条城": "निजो किला",
+    "yasaka shrine": "यासाका मंदिर",
+    "八坂神社": "यासाका मंदिर",
+    "nishiki market": "निशिकी बाज़ार",
+    "錦市場": "निशिकी बाज़ार",
+    "maruyama park": "मारुयामा पार्क",
+    "円山公園": "मारुयामा पार्क",
+}
+
+
 async def localize_place_names(names: list[str], language: LanguageCode) -> list[str]:
     if language == "en" or not names:
         return names
@@ -446,7 +529,10 @@ async def nearby_places(request: NearbyPlacesRequest):
         payload = None
         async with httpx.AsyncClient(
             timeout=25,
-            headers={"User-Agent": f"WayWeave/0.1 ({WAYWEAVE_CONTACT})"},
+            headers={
+                "User-Agent": f"WayWeave/0.1 ({WAYWEAVE_CONTACT})",
+                "Accept": "application/json",
+            },
         ) as client:
             for provider_url in provider_urls:
                 try:
@@ -566,10 +652,47 @@ async def nearby_places(request: NearbyPlacesRequest):
             + ((place["lon"] - request.lon) * latitude_scale) ** 2,
         ))
         results = results[:60]
-        localized_names = await localize_place_names(
-            [place["name"] for place in results],
-            request.language,
-        )
+        if request.language != "en" and not os.getenv("OPENAI_API_KEY"):
+            localized_results = []
+            for place in results:
+                localized_name = place["localized_names"].get(request.language)
+                if request.language == "hi":
+                    localized_name = localized_name or next(
+                        (
+                            HINDI_PLACE_NAME_ALIASES[name.casefold()]
+                            for name in (
+                                place.get("original_name"),
+                                *place["localized_names"].values(),
+                                place["name"],
+                            )
+                            if isinstance(name, str) and name.casefold() in HINDI_PLACE_NAME_ALIASES
+                        ),
+                        None,
+                    )
+                if not localized_name and request.language == "hi" and is_hindi_name(place["name"]):
+                    localized_name = place["name"]
+                if not localized_name and request.language == "hi":
+                    localized_name = transliterate_hindi_name(place["name"])
+                if (
+                    not localized_name
+                    and request.language == "ja"
+                    and re.search(r"[\u3040-\u30ff\u3400-\u9fff]", place["name"])
+                    and not re.search(r"[A-Za-z]", place["name"])
+                ):
+                    localized_name = place["name"]
+                cached_translation = _localized_name_cache.get((request.language, place["name"]))
+                if not localized_name and cached_translation and cached_translation[0] > time.monotonic():
+                    localized_name = cached_translation[1]
+                if localized_name:
+                    place["name"] = localized_name
+                    localized_results.append(place)
+            results = localized_results
+            localized_names = [place["name"] for place in results]
+        else:
+            localized_names = await localize_place_names(
+                [place["name"] for place in results],
+                request.language,
+            )
         for place, localized_name in zip(results, localized_names):
             variants = [
                 value for value in (

@@ -363,7 +363,91 @@ def test_nearby_places_uses_named_openstreetmap_features(monkeypatch):
     assert "out center tags 200" in query
 
 
+def test_nearby_places_retries_backup_provider_after_primary_failure(monkeypatch):
+    requests = []
+
+    def handle_request(request):
+        requests.append(request)
+        if str(request.url) == "https://primary.example/interpreter":
+            return Response(503)
+        return Response(200, json={"elements": []})
+
+    monkeypatch.setattr(main, "OVERPASS_URL", "https://primary.example/interpreter")
+    monkeypatch.setattr(main, "OVERPASS_FALLBACK_URLS", ("https://backup.example/interpreter",))
+    monkeypatch.setattr(
+        main.httpx,
+        "AsyncClient",
+        lambda **kwargs: AsyncClient(transport=MockTransport(handle_request), **kwargs),
+    )
+
+    response = client.post("/api/places/nearby", json={"lat": 8.123, "lon": 9.123})
+
+    assert response.status_code == 200
+    assert response.json() == []
+    assert [str(request.url) for request in requests] == [
+        "https://primary.example/interpreter",
+        "https://backup.example/interpreter",
+    ]
+
+
+def test_nearby_places_without_translation_key_returns_only_existing_hindi_names(monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    def handle_request(_request):
+        return Response(
+            200,
+            json={
+                "elements": [
+                    {
+                        "type": "node",
+                        "id": 801,
+                        "lat": 22.0,
+                        "lon": 79.0,
+                        "tags": {"name": "English Museum", "name:hi": "संग्रहालय", "tourism": "museum"},
+                    },
+                    {
+                        "type": "node",
+                        "id": 802,
+                        "lat": 22.01,
+                        "lon": 79.01,
+                        "tags": {"name": "Untranslated Museum", "tourism": "museum"},
+                    },
+                    {
+                        "type": "node",
+                        "id": 803,
+                        "lat": 22.02,
+                        "lon": 79.02,
+                        "tags": {
+                            "name": "伏見稲荷大社",
+                            "name:en": "Fushimi Inari Taisha",
+                            "tourism": "attraction",
+                        },
+                    },
+                ],
+            },
+        )
+
+    monkeypatch.setattr(
+        main.httpx,
+        "AsyncClient",
+        lambda **kwargs: AsyncClient(transport=MockTransport(handle_request), **kwargs),
+    )
+
+    response = client.post(
+        "/api/places/nearby",
+        json={"lat": 22.0, "lon": 79.0, "language": "hi"},
+    )
+
+    assert response.status_code == 200
+    names = {place["name"] for place in response.json()}
+    assert len(names) == 3
+    assert {"संग्रहालय", "फुशिमी इनारी ताइशा"} <= names
+    assert all(not any(character.isascii() and character.isalpha() for character in name) for name in names)
+
+
 def test_nearby_places_prefers_localized_names_then_english_then_original(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+
     def handle_request(_request):
         return Response(
             200,

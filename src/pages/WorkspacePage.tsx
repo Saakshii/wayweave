@@ -1,13 +1,14 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
-import type { FormEvent } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import type { FormEvent, PointerEvent as ReactPointerEvent, WheelEvent as ReactWheelEvent } from 'react'
 import { useParams } from 'react-router-dom'
-import { Circle, Map as MapIcon, MapPin, Pencil, Plus, Route, SlidersHorizontal, Trash2, Users, X } from 'lucide-react'
+import { Circle, Map as MapIcon, MapPin, Pencil, Plus, RefreshCw, RotateCcw, RotateCw, Route, SlidersHorizontal, Trash2, Users, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { MapContainer, Marker, Polyline, Popup, TileLayer, useMap } from 'react-leaflet'
 import L from 'leaflet'
 import { DndContext, DragEndEvent, closestCenter } from '@dnd-kit/core'
 import { arrayMove, SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { Activity, DayPlan, demoDays, getSavedTrip, PlannedTrip, saveTrip } from '../data/demo'
+import { findPlacePhoto } from '../data/placePhoto'
 import { useI18n } from '../i18n'
 
 const TripMap = lazy(() => import('../components/TripMap'))
@@ -93,20 +94,41 @@ function ActivityCard({
   destinationDistanceKm?: number
   onSelect: () => void
   onEdit: () => void
-  onViewImage: () => void
+  onViewImage: (image: string) => void
   onRemove: () => void
 }) {
   const { t } = useI18n()
   const { attributes, listeners, setNodeRef, transform, transition } = useSortable({ id: activity.id, disabled: activity.locked })
+  const [photo, setPhoto] = useState(activity.image)
+  const [photoLookupStarted, setPhotoLookupStarted] = useState(false)
+  const [photoHovered, setPhotoHovered] = useState(false)
   const style = { transform: CSS.Transform.toString(transform), transition }
+  const loadPhoto = async () => {
+    if (photo || photoLookupStarted) return
+    setPhotoLookupStarted(true)
+    try {
+      setPhoto(await findPlacePhoto(activity.knownTitles ?? [activity.title]))
+    } catch (error) {
+      console.error('Could not load place photo:', error)
+      setPhoto(undefined)
+    }
+  }
   return (
-    <article ref={setNodeRef} style={style} className={`activity-card ${selected ? 'selected' : ''} ${activity.optional ? 'optional-activity' : ''}`} onClick={onSelect}>
+    <article
+      ref={setNodeRef}
+      style={style}
+      className={`activity-card ${selected ? 'selected' : ''} ${activity.optional ? 'optional-activity' : ''}`}
+      onClick={onSelect}
+      onMouseEnter={() => { setPhotoHovered(true); void loadPhoto() }}
+      onMouseLeave={() => setPhotoHovered(false)}
+    >
       <button className="drag-handle" {...attributes} {...listeners} aria-label={`${t('Drag')} ${t(activity.title)}`} disabled={activity.locked}>⠿</button>
-      {activity.image
-        ? <button className="activity-photo" type="button" aria-label={`${t('View photo of')} ${t(activity.title)}`} onClick={(event) => { event.stopPropagation(); onViewImage() }}>
-            <img src={activity.image} alt="" />
+      {photo
+        ? <button className="activity-photo" type="button" aria-label={`${t('View photo of')} ${t(activity.title)}`} onClick={(event) => { event.stopPropagation(); onViewImage(photo) }}>
+            <img src={photo} alt="" />
           </button>
         : <div className={`activity-placeholder ${activity.kind.toLowerCase()}`}><MapPin size={20} /></div>}
+      {photoHovered && photo && <div className="activity-hover-preview" aria-hidden="true"><img src={photo} alt="" /><span>{t(activity.title)}</span></div>}
       <div className="activity-info">
         <div className="activity-time">{t(activity.time)}<span>{t(activity.duration)}</span></div>
         <h3>{t(activity.title)}</h3>
@@ -197,6 +219,8 @@ export default function WorkspacePage() {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [editingActivity, setEditingActivity] = useState<Activity | null>(null)
   const [imagePreview, setImagePreview] = useState<Activity | null>(null)
+  const [photoView, setPhotoView] = useState({ scale: 1, rotation: 0, x: 0, y: 0 })
+  const photoDrag = useRef<{ startX: number; startY: number; x: number; y: number } | null>(null)
   const [editTitle, setEditTitle] = useState('')
   const [editPlace, setEditPlace] = useState('')
   const [editTime, setEditTime] = useState('')
@@ -210,6 +234,32 @@ export default function WorkspacePage() {
   const [suggestionsBusy, setSuggestionsBusy] = useState(false)
   const [suggestionsError, setSuggestionsError] = useState('')
   const [saveError, setSaveError] = useState('')
+
+  useEffect(() => {
+    setPhotoView({ scale: 1, rotation: 0, x: 0, y: 0 })
+  }, [imagePreview?.image])
+
+  const startPhotoDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.target instanceof Element && event.target.closest('button')) return
+    photoDrag.current = { startX: event.clientX, startY: event.clientY, x: photoView.x, y: photoView.y }
+    event.currentTarget.setPointerCapture(event.pointerId)
+  }
+  const movePhoto = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = photoDrag.current
+    if (!drag) return
+    setPhotoView((current) => ({
+      ...current,
+      x: drag.x + event.clientX - drag.startX,
+      y: drag.y + event.clientY - drag.startY,
+    }))
+  }
+  const zoomPhoto = (event: ReactWheelEvent<HTMLDivElement>) => {
+    event.preventDefault()
+    setPhotoView((current) => ({
+      ...current,
+      scale: Math.max(1, Math.min(3, current.scale + (event.deltaY < 0 ? 0.15 : -0.15))),
+    }))
+  }
 
   const day = days.find((item) => item.id === dayId) ?? days[0]
   const dayNumber = day?.label.match(/\d+/)?.[0] ?? '1'
@@ -599,7 +649,7 @@ export default function WorkspacePage() {
                     : undefined}
                   onSelect={() => setSelectedId(activity.id)}
                   onEdit={() => editActivity(activity)}
-                  onViewImage={() => setImagePreview(activity)}
+                  onViewImage={(image) => setImagePreview({ ...activity, image })}
                   onRemove={() => removeActivity(activity.id)}
                 />
               ))}
@@ -780,7 +830,29 @@ export default function WorkspacePage() {
         <div className="modal-backdrop photo-backdrop" role="presentation" onClick={() => setImagePreview(null)}>
           <section className="place-photo-modal" role="dialog" aria-modal="true" aria-labelledby="place-photo-title" onClick={(event) => event.stopPropagation()}>
             <button className="modal-close" aria-label={t('Close photo preview')} onClick={() => setImagePreview(null)}><X size={18} /></button>
-            <img src={imagePreview.image} alt={`${t('Photo preview')} ${t(imagePreview.title)}`} />
+            <div
+              className="photo-viewer"
+              onPointerDown={startPhotoDrag}
+              onPointerMove={movePhoto}
+              onPointerUp={() => { photoDrag.current = null }}
+              onPointerCancel={() => { photoDrag.current = null }}
+              onWheel={zoomPhoto}
+            >
+              <img
+                src={imagePreview.image}
+                alt={`${t('Photo preview')} ${t(imagePreview.title)}`}
+                draggable={false}
+                style={{ transform: `translate(${photoView.x}px, ${photoView.y}px) scale(${photoView.scale}) rotate(${photoView.rotation}deg)` }}
+              />
+              <div className="photo-view-controls">
+                <button type="button" aria-label={t('Zoom in')} title={t('Zoom in')} onClick={() => setPhotoView((current) => ({ ...current, scale: Math.min(3, current.scale + 0.25) }))}><ZoomIn size={17} /></button>
+                <button type="button" aria-label={t('Zoom out')} title={t('Zoom out')} onClick={() => setPhotoView((current) => ({ ...current, scale: Math.max(1, current.scale - 0.25) }))}><ZoomOut size={17} /></button>
+                <span>{Math.round(photoView.scale * 100)}%</span>
+                <button type="button" aria-label={t('Rotate left')} title={t('Rotate left')} onClick={() => setPhotoView((current) => ({ ...current, rotation: current.rotation - 90 }))}><RotateCcw size={17} /></button>
+                <button type="button" aria-label={t('Rotate right')} title={t('Rotate right')} onClick={() => setPhotoView((current) => ({ ...current, rotation: current.rotation + 90 }))}><RotateCw size={17} /></button>
+                <button type="button" aria-label={t('Reset view')} title={t('Reset view')} onClick={() => setPhotoView({ scale: 1, rotation: 0, x: 0, y: 0 })}><RefreshCw size={17} /></button>
+              </div>
+            </div>
             <div className="place-photo-caption">
               <p className="eyebrow">{imagePreview.imageSource ?? t('Photo preview')}</p>
               <h2 id="place-photo-title">{t(imagePreview.title)}</h2>

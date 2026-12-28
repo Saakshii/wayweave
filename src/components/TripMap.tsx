@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Language as MapTilerLanguage, LngLatBounds, Map as MapTilerMap, MapStyle, Marker, NavigationControl, Popup } from '@maptiler/sdk'
 import type { Activity } from '../data/demo'
+import { findPlacePhoto } from '../data/placePhoto'
 import type { Language } from '../i18n'
 
 type TripMapProps = {
@@ -24,7 +25,7 @@ const mapLanguages: Record<Language, (typeof MapTilerLanguage)[keyof typeof MapT
   fr: MapTilerLanguage.FRENCH,
 }
 
-function makePopupContent(activity: Activity, isSavedTrip: boolean, t: (text: string) => string) {
+function makePopupContent(activity: Activity, isSavedTrip: boolean, t: (text: string) => string, photoUrl = activity.image) {
   const content = document.createElement('div')
   const title = document.createElement('strong')
   title.textContent = t(activity.title)
@@ -38,10 +39,10 @@ function makePopupContent(activity: Activity, isSavedTrip: boolean, t: (text: st
   source.textContent = isSavedTrip ? t('OpenStreetMap place') : t('Demo location')
   content.append(source)
 
-  if (activity.image) {
+  if (photoUrl) {
     const image = document.createElement('img')
     image.className = 'map-popup-image'
-    image.src = activity.image
+    image.src = photoUrl
     image.alt = ''
     content.append(image)
   }
@@ -83,6 +84,7 @@ export default function TripMap({
     map.addControl(new NavigationControl({ showCompass: false }), 'top-right')
     map.on('error', () => setMapError(true))
     map.on('load', () => {
+      map.setLanguage(mapLanguages[language])
       setMapError(false)
       map.addSource('wayweave-route', {
         type: 'geojson',
@@ -106,7 +108,14 @@ export default function TripMap({
   }, [apiKey])
 
   useEffect(() => {
-    mapRef.current?.setLanguage(mapLanguages[language])
+    const map = mapRef.current
+    if (!map) return
+    const applyLanguage = () => map.setLanguage(mapLanguages[language])
+    if (map.isStyleLoaded()) applyLanguage()
+    else map.once('load', applyLanguage)
+    return () => {
+      map.off('load', applyLanguage)
+    }
   }, [language])
 
   useEffect(() => {
@@ -170,12 +179,28 @@ export default function TripMap({
       markerElement.setAttribute('aria-pressed', String(activity.id === selectedActivityId))
       markerElement.append(document.createElement('span'))
       markerElement.addEventListener('click', () => onSelectActivity(activity.id))
-      markersRef.current.push(
-        new Marker({ element: markerElement, anchor: 'center' })
-          .setLngLat([activity.lng, activity.lat])
-          .setPopup(new Popup({ offset: 22 }).setDOMContent(makePopupContent(activity, isSavedTrip, t)))
-          .addTo(map),
-      )
+      let photo = activity.image
+      let photoLookupStarted = false
+      const marker = new Marker({ element: markerElement, anchor: 'center' })
+        .setLngLat([activity.lng, activity.lat])
+        .setPopup(new Popup({ offset: 22 }).setDOMContent(makePopupContent(activity, isSavedTrip, t, photo)))
+        .addTo(map)
+      markerElement.addEventListener('mouseenter', () => {
+        onSelectActivity(activity.id)
+        if (!marker.getPopup()?.isOpen()) marker.togglePopup()
+        if (!photo && !photoLookupStarted) {
+          photoLookupStarted = true
+          void findPlacePhoto(activity.knownTitles ?? [activity.title]).then((foundPhoto) => {
+            if (!foundPhoto) return
+            photo = foundPhoto
+            marker.getPopup()?.setDOMContent(makePopupContent(activity, isSavedTrip, t, photo))
+          }).catch((error: unknown) => console.error('Could not load map place photo:', error))
+        }
+      })
+      markerElement.addEventListener('mouseleave', () => {
+        if (marker.getPopup()?.isOpen()) marker.togglePopup()
+      })
+      markersRef.current.push(marker)
     }
   }, [activities, center, destinationName, isSavedTrip, onSelectActivity, selectedActivityId, t])
 
