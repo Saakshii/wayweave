@@ -1,0 +1,22 @@
+services:
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:8002}
+        VITE_MAPTILER_KEY: ${VITE_MAPTILER_KEY:-}
+    ports:
+      - "5173:80"
+
+  backend:
+    build:
+      context: ./backend
+    ports:
+      - "${WAYWEAVE_API_PORT:-8002}:8000"
+    environment:
+      NOMINATIM_URL: ${NOMINATIM_URL:-https://nominatim.openstreetmap.org}
+      OVERPASS_URL: ${OVERPASS_URL:-https://overpass-api.de/api/interpreter}
+      WAYWEAVE_CONTACT: ${WAYWEAVE_CONTACT:-https://github.com/Saakshii/wayweave}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
