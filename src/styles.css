@@ -208,7 +208,7 @@ button { cursor: pointer; }
 .activity-meta .optional-badge { background: #f5ecd9; color: #8b7140; }
 .optional-activity { border-style: dashed; background: #fffefa; }
 .activity-actions { display: grid; justify-items: center; gap: 2px; }
-.activity-card .icon-button { width: 34px; height: 34px; border: 0; background: transparent; }
+.activity-card .icon-button { width: 30px; height: 30px; border: 0; background: transparent; }
 .add-place { width: 100%; height: 44px; display: flex; align-items: center; justify-content: center; gap: 7px; margin-top: 12px; border: 1px dashed #bcc4b8; border-radius: 12px; background: transparent; color: #677268; font-size: 12px; font-weight: 700; }
 .map-panel { position: relative; min-width: 0; height: 100vh; }
 .leaflet-map { width: 100%; height: 100%; background: #dde5d8; }
@@ -250,12 +250,16 @@ button { cursor: pointer; }
 .trip-modal { position: relative; width: min(100%,410px); border-radius: 19px; padding: 28px; background: #fffefa; box-shadow: 0 18px 60px rgba(22,37,30,.22); animation: modal-pop 240ms cubic-bezier(.2,.8,.2,1) both; }
 .place-photo-modal { position: relative; width: min(100%,680px); overflow: hidden; border-radius: 22px; background: #fffefa; box-shadow: 0 18px 60px rgba(22,37,30,.25); animation: modal-pop 260ms cubic-bezier(.2,.8,.2,1) both; }
 .photo-viewer { position: relative; height: min(62vh,560px); overflow: hidden; display: grid; place-items: center; background: #e8ede4; cursor: grab; touch-action: none; user-select: none; }
+.photo-no-image { gap: 10px; color: #647264; font-size: 14px; cursor: default; }
 .photo-viewer:active { cursor: grabbing; }
 .photo-viewer > img { display: block; width: 100%; height: 100%; object-fit: contain; transform-origin: center; }
 .photo-view-controls { position: absolute; right: 12px; bottom: 12px; display: flex; align-items: center; gap: 4px; border: 1px solid rgba(255,255,255,.5); border-radius: 12px; padding: 5px; background: rgba(255,255,255,.94); box-shadow: 0 4px 16px rgba(20,35,27,.18); }
 .photo-view-controls button { width: 34px; height: 34px; display: grid; place-items: center; border: 0; border-radius: 8px; background: transparent; color: var(--forest); cursor: pointer; }
 .photo-view-controls button:hover { background: #e8ede4; }
 .photo-view-controls span { min-width: 38px; color: var(--forest); font-size: 11px; text-align: center; }
+.photo-panorama { display: block; width: 100%; height: min(62vh,560px); border: 0; background: #18251e; }
+.panorama-actions { display: grid; justify-items: start; gap: 6px; padding: 10px 24px 0; }
+.panorama-actions .form-error { margin: 0; }
 .place-photo-caption { padding: 20px 24px 24px; }
 .place-photo-caption h2 { margin: 0 0 5px; color: var(--forest); font-family: 'DM Serif Display'; font-size: 28px; font-weight: 400; }
 .place-photo-caption > p:not(.eyebrow) { margin: 0; color: #758078; font-size: 12px; }

@@ -1,35 +1,59 @@
-export async function findPlacePhoto(names: string[]): Promise<string | undefined> {
-  const query = names.find((name) => /[A-Za-z]/.test(name)) ?? names[0]
-  if (!query) return undefined
+const photoLookups = new Map<string, Promise<string | undefined>>()
 
-  const response = await fetch(
-    `https://commons.wikimedia.org/w/rest.php/v1/search/page?q=${encodeURIComponent(query)}&limit=3`,
-  )
-  if (!response.ok) throw new Error(`Wikimedia photo search failed (${response.status}).`)
-  const payload = await response.json() as {
-    pages?: Array<{ title?: string; thumbnail?: { url?: string } }>
-  }
-  const page = payload.pages?.find((item) => item.title && item.thumbnail?.url)
-  if (!page?.title) return undefined
+export function findPlacePhoto(names: string[]): Promise<string | undefined> {
+  const key = names.join('\u0000')
+  const cached = photoLookups.get(key)
+  if (cached) return cached
 
-  const imageParams = new URLSearchParams({
-    action: 'query',
-    titles: page.title,
-    prop: 'imageinfo',
-    iiprop: 'url',
-    iiurlwidth: '640',
-    format: 'json',
-    origin: '*',
-  })
-  const imageResponse = await fetch(`https://commons.wikimedia.org/w/api.php?${imageParams}`)
-  if (!imageResponse.ok) throw new Error(`Wikimedia image lookup failed (${imageResponse.status}).`)
-  const imagePayload = await imageResponse.json() as {
-    query?: { pages?: Record<string, { imageinfo?: Array<{ thumburl?: string; url?: string }> }> }
+  const lookup = lookupPlacePhoto(names)
+  photoLookups.set(key, lookup)
+  void lookup.catch(() => photoLookups.delete(key))
+  return lookup
+}
+
+async function lookupPlacePhoto(names: string[]): Promise<string | undefined> {
+  const normalize = (value: string) => value.toLocaleLowerCase().replace(/[^a-z0-9]/g, '')
+  const queries = [...new Set(names.filter((name) => /[A-Za-z]/.test(name)).map((name) => name.trim()).filter(Boolean))]
+  const useLargerThumbnail = (imageUrl: string) => {
+    const url = new URL(imageUrl)
+    if (url.hostname === 'thumb.wikimedia.org') {
+      url.pathname = url.pathname.replace(/\/\d+px-/, '/960px-')
+    }
+    return url.toString()
   }
-  const imageInfo = Object.values(imagePayload.query?.pages ?? {})[0]?.imageinfo?.[0]
-  const imageUrl = imageInfo?.thumburl ?? imageInfo?.url
-  if (!imageUrl || !['thumb.wikimedia.org', 'upload.wikimedia.org'].includes(new URL(imageUrl).hostname)) {
-    return undefined
+
+  for (const query of queries) {
+    const title = encodeURIComponent(query.replace(/ /g, '_'))
+    const response = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${title}`)
+    if (response.status === 404) continue
+    if (!response.ok) throw new Error(`Wikipedia photo lookup failed (${response.status}).`)
+    const payload = await response.json() as {
+      title?: string
+      thumbnail?: { source?: string }
+      originalimage?: { source?: string }
+    }
+    if (!payload.title || !normalize(payload.title).includes(normalize(query))) continue
+    const imageUrl = payload.thumbnail?.source ?? payload.originalimage?.source
+    if (imageUrl && ['thumb.wikimedia.org', 'upload.wikimedia.org'].includes(new URL(imageUrl).hostname)) {
+      return useLargerThumbnail(imageUrl)
+    }
   }
-  return imageUrl
+
+  for (const query of queries) {
+    const response = await fetch(
+      `https://commons.wikimedia.org/w/rest.php/v1/search/page?q=${encodeURIComponent(query)}&limit=10`,
+    )
+    if (!response.ok) throw new Error(`Wikimedia photo search failed (${response.status}).`)
+    const payload = await response.json() as {
+      pages?: Array<{ title?: string; thumbnail?: { url?: string } }>
+    }
+    const page = payload.pages?.find((item) =>
+      item.title?.startsWith('File:')
+      && normalize(item.title).includes(normalize(query))
+      && item.thumbnail?.url
+      && ['thumb.wikimedia.org', 'upload.wikimedia.org'].includes(new URL(item.thumbnail.url).hostname),
+    )
+    if (page?.thumbnail?.url) return useLargerThumbnail(page.thumbnail.url)
+  }
+  return undefined
 }

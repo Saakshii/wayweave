@@ -1,13 +1,14 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent, PointerEvent as ReactPointerEvent, WheelEvent as ReactWheelEvent } from 'react'
 import { useParams } from 'react-router-dom'
-import { Circle, Map as MapIcon, MapPin, Pencil, Plus, RefreshCw, RotateCcw, RotateCw, Route, SlidersHorizontal, Trash2, Users, X, ZoomIn, ZoomOut } from 'lucide-react'
+import { Circle, Globe2, Map as MapIcon, MapPin, Pencil, Plus, RefreshCw, RotateCcw, RotateCw, Route, SlidersHorizontal, Trash2, Users, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { MapContainer, Marker, Polyline, Popup, TileLayer, useMap } from 'react-leaflet'
 import L from 'leaflet'
 import { DndContext, DragEndEvent, closestCenter } from '@dnd-kit/core'
 import { arrayMove, SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { Activity, DayPlan, demoDays, getSavedTrip, PlannedTrip, saveTrip } from '../data/demo'
+import { findNearbyPanorama } from '../data/mapillary'
 import { findPlacePhoto } from '../data/placePhoto'
 import { useI18n } from '../i18n'
 
@@ -15,6 +16,7 @@ const TripMap = lazy(() => import('../components/TripMap'))
 
 const apiUrl = import.meta.env.VITE_API_URL ?? 'http://localhost:8000'
 const mapTilerKey = import.meta.env.VITE_MAPTILER_KEY?.trim()
+const mapillaryToken = import.meta.env.VITE_MAPILLARY_TOKEN?.trim()
 
 type PlaceSearchResult = {
   id?: string
@@ -87,6 +89,7 @@ function ActivityCard({
   onSelect,
   onEdit,
   onViewImage,
+  onViewPanorama,
   onRemove,
 }: {
   activity: Activity
@@ -95,6 +98,7 @@ function ActivityCard({
   onSelect: () => void
   onEdit: () => void
   onViewImage: (image: string) => void
+  onViewPanorama: (image?: string) => void
   onRemove: () => void
 }) {
   const { t } = useI18n()
@@ -103,7 +107,7 @@ function ActivityCard({
   const [photoLookupStarted, setPhotoLookupStarted] = useState(false)
   const [photoHovered, setPhotoHovered] = useState(false)
   const style = { transform: CSS.Transform.toString(transform), transition }
-  const loadPhoto = async () => {
+  const loadPhoto = useCallback(async () => {
     if (photo || photoLookupStarted) return
     setPhotoLookupStarted(true)
     try {
@@ -112,7 +116,8 @@ function ActivityCard({
       console.error('Could not load place photo:', error)
       setPhoto(undefined)
     }
-  }
+  }, [activity.image, activity.knownTitles, activity.title, photo, photoLookupStarted])
+  useEffect(() => { void loadPhoto() }, [loadPhoto])
   return (
     <article
       ref={setNodeRef}
@@ -153,6 +158,13 @@ function ActivityCard({
           onClick={(event) => { event.stopPropagation(); onEdit() }}
         >
           <Pencil size={15} />
+        </button>
+        <button
+          className="icon-button"
+          aria-label={`${t('Explore 360° view')} ${t(activity.title)}`}
+          onClick={(event) => { event.stopPropagation(); onViewPanorama(photo) }}
+        >
+          <Globe2 size={16} />
         </button>
         <button
           className="icon-button"
@@ -219,6 +231,9 @@ export default function WorkspacePage() {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [editingActivity, setEditingActivity] = useState<Activity | null>(null)
   const [imagePreview, setImagePreview] = useState<Activity | null>(null)
+  const [panorama, setPanorama] = useState<{ id: string; distanceMeters: number } | null>(null)
+  const [panoramaBusy, setPanoramaBusy] = useState(false)
+  const [panoramaError, setPanoramaError] = useState('')
   const [photoView, setPhotoView] = useState({ scale: 1, rotation: 0, x: 0, y: 0 })
   const photoDrag = useRef<{ startX: number; startY: number; x: number; y: number } | null>(null)
   const [editTitle, setEditTitle] = useState('')
@@ -237,7 +252,29 @@ export default function WorkspacePage() {
 
   useEffect(() => {
     setPhotoView({ scale: 1, rotation: 0, x: 0, y: 0 })
-  }, [imagePreview?.image])
+    setPanorama(null)
+    setPanoramaError('')
+  }, [imagePreview?.id])
+
+  const loadPanorama = async () => {
+    if (!imagePreview) return
+    if (!mapillaryToken) {
+      setPanoramaError(t('Add VITE_MAPILLARY_TOKEN to .env to enable 360° views.'))
+      return
+    }
+    setPanoramaBusy(true)
+    setPanoramaError('')
+    try {
+      const match = await findNearbyPanorama(imagePreview.lat, imagePreview.lng, mapillaryToken)
+      if (match) setPanorama(match)
+      else setPanoramaError(t('No 360° panorama was found within 50 meters of this place.'))
+    } catch (error) {
+      console.error('Could not load Mapillary panorama:', error)
+      setPanoramaError(t('Could not load Mapillary 360° view. Check your token and connection.'))
+    } finally {
+      setPanoramaBusy(false)
+    }
+  }
 
   const startPhotoDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.target instanceof Element && event.target.closest('button')) return
@@ -650,6 +687,7 @@ export default function WorkspacePage() {
                   onSelect={() => setSelectedId(activity.id)}
                   onEdit={() => editActivity(activity)}
                   onViewImage={(image) => setImagePreview({ ...activity, image })}
+                  onViewPanorama={(image) => { setImagePreview({ ...activity, image: image ?? activity.image }); setPanorama(null); setPanoramaError('') }}
                   onRemove={() => removeActivity(activity.id)}
                 />
               ))}
@@ -826,32 +864,50 @@ export default function WorkspacePage() {
         </div>
       )}
 
-      {imagePreview?.image && (
+      {imagePreview && (
         <div className="modal-backdrop photo-backdrop" role="presentation" onClick={() => setImagePreview(null)}>
           <section className="place-photo-modal" role="dialog" aria-modal="true" aria-labelledby="place-photo-title" onClick={(event) => event.stopPropagation()}>
             <button className="modal-close" aria-label={t('Close photo preview')} onClick={() => setImagePreview(null)}><X size={18} /></button>
-            <div
-              className="photo-viewer"
-              onPointerDown={startPhotoDrag}
-              onPointerMove={movePhoto}
-              onPointerUp={() => { photoDrag.current = null }}
-              onPointerCancel={() => { photoDrag.current = null }}
-              onWheel={zoomPhoto}
-            >
-              <img
-                src={imagePreview.image}
-                alt={`${t('Photo preview')} ${t(imagePreview.title)}`}
-                draggable={false}
-                style={{ transform: `translate(${photoView.x}px, ${photoView.y}px) scale(${photoView.scale}) rotate(${photoView.rotation}deg)` }}
-              />
-              <div className="photo-view-controls">
-                <button type="button" aria-label={t('Zoom in')} title={t('Zoom in')} onClick={() => setPhotoView((current) => ({ ...current, scale: Math.min(3, current.scale + 0.25) }))}><ZoomIn size={17} /></button>
-                <button type="button" aria-label={t('Zoom out')} title={t('Zoom out')} onClick={() => setPhotoView((current) => ({ ...current, scale: Math.max(1, current.scale - 0.25) }))}><ZoomOut size={17} /></button>
-                <span>{Math.round(photoView.scale * 100)}%</span>
-                <button type="button" aria-label={t('Rotate left')} title={t('Rotate left')} onClick={() => setPhotoView((current) => ({ ...current, rotation: current.rotation - 90 }))}><RotateCcw size={17} /></button>
-                <button type="button" aria-label={t('Rotate right')} title={t('Rotate right')} onClick={() => setPhotoView((current) => ({ ...current, rotation: current.rotation + 90 }))}><RotateCw size={17} /></button>
-                <button type="button" aria-label={t('Reset view')} title={t('Reset view')} onClick={() => setPhotoView({ scale: 1, rotation: 0, x: 0, y: 0 })}><RefreshCw size={17} /></button>
-              </div>
+            {panorama
+              ? <iframe
+                  className="photo-panorama"
+                  title={`${t('360° view of')} ${t(imagePreview.title)}`}
+                  src={`https://www.mapillary.com/embed?image_key=${encodeURIComponent(panorama.id)}&style=photo&map_style=Mapillary%20streets`}
+                  allow="fullscreen; gyroscope; accelerometer"
+                  allowFullScreen
+                />
+              : imagePreview.image ? <div
+                  className="photo-viewer"
+                  onPointerDown={startPhotoDrag}
+                  onPointerMove={movePhoto}
+                  onPointerUp={() => { photoDrag.current = null }}
+                  onPointerCancel={() => { photoDrag.current = null }}
+                  onWheel={zoomPhoto}
+                >
+                  <img
+                    src={imagePreview.image}
+                    alt={`${t('Photo preview')} ${t(imagePreview.title)}`}
+                    draggable={false}
+                    style={{ transform: `translate(${photoView.x}px, ${photoView.y}px) scale(${photoView.scale}) rotate(${photoView.rotation}deg)` }}
+                  />
+                  <div className="photo-view-controls">
+                    <button type="button" aria-label={t('Zoom in')} title={t('Zoom in')} onClick={() => setPhotoView((current) => ({ ...current, scale: Math.min(3, current.scale + 0.25) }))}><ZoomIn size={17} /></button>
+                    <button type="button" aria-label={t('Zoom out')} title={t('Zoom out')} onClick={() => setPhotoView((current) => ({ ...current, scale: Math.max(1, current.scale - 0.25) }))}><ZoomOut size={17} /></button>
+                    <span>{Math.round(photoView.scale * 100)}%</span>
+                    <button type="button" aria-label={t('Rotate left')} title={t('Rotate left')} onClick={() => setPhotoView((current) => ({ ...current, rotation: current.rotation - 90 }))}><RotateCcw size={17} /></button>
+                    <button type="button" aria-label={t('Rotate right')} title={t('Rotate right')} onClick={() => setPhotoView((current) => ({ ...current, rotation: current.rotation + 90 }))}><RotateCw size={17} /></button>
+                    <button type="button" aria-label={t('Reset view')} title={t('Reset view')} onClick={() => setPhotoView({ scale: 1, rotation: 0, x: 0, y: 0 })}><RefreshCw size={17} /></button>
+                  </div>
+                </div> : <div className="photo-viewer photo-no-image"><MapPin size={28} /><span>{t('No verified photo found')}</span></div>}
+            <div className="panorama-actions">
+              <button type="button" className="secondary-button" disabled={panoramaBusy} onClick={() => {
+                if (panorama) setPanorama(null)
+                else void loadPanorama()
+              }}>
+                {panorama ? t('Back to photo') : panoramaBusy ? t('Searching for 360° imagery…') : t('Explore 360° view')}
+              </button>
+              {panorama && <p className="panorama-attribution">{t('Mapillary panorama')} · {Math.round(panorama.distanceMeters)} m {t('from the place pin')}</p>}
+              {panoramaError && <p className="form-error" role="alert">{panoramaError}</p>}
             </div>
             <div className="place-photo-caption">
               <p className="eyebrow">{imagePreview.imageSource ?? t('Photo preview')}</p>
