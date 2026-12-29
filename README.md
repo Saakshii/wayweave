@@ -25,10 +25,10 @@ See [SETUP.md](./SETUP.md) for prerequisites, local development, Docker, environ
 
 ## Technology
 
-- Frontend: React 18, TypeScript, Vite, React Router, Leaflet, and MapTiler SDK.
+- Frontend: React 18, TypeScript, Vite, React Router, and Leaflet.
 - Backend: Python 3.12, FastAPI, Pydantic, and Uvicorn.
-- Place data: OpenStreetMap Nominatim and Overpass.
-- Optional integrations: OpenAI place-name translation, MapTiler map labels, and Mapillary panoramas.
+- Map data: OpenStreetMap tiles by default; Nominatim for destination search and Overpass for nearby places.
+- Optional integrations: MapTiler SDK for localized map labels, OpenAI for place-name translation, and Mapillary for nearby 360° panoramas.
 
 ## Repository layout
 
